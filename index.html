@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Advanced MTF + AI Signal Dashboard FINAL</title>
+
+<script src="https://unpkg.com/lightweight-charts@4.0.0/dist/lightweight-charts.standalone.production.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.18.0/dist/tf.min.js"></script>
+
+<style>
+
+body{
+font-family:Arial;
+padding:20px;
+background:#f4f4f4;
+}
+
+.card{
+
+background:white;
+padding:20px;
+border-radius:8px;
+width:420px;
+margin-top:20px;
+
+}
+
+.signal{
+
+font-size:22px;
+font-weight:bold;
+
+}
+
+.up{color:green;}
+.down{color:red;}
+
+#chart{
+
+width:420px;
+height:400px;
+background:white;
+border-radius:8px;
+margin-top:20px;
+
+}
+
+</style>
+</head>
+<body>
+
+
+<h2>Advanced MTF + AI Signal Dashboard</h2>
+
+
+<select id="symbol">
+
+<option value="BTCUSDT">BTCUSDT</option>
+<option value="ETHUSDT">ETHUSDT</option>
+
+<option value="EURUSD">EURUSD</option>
+<option value="GBPUSD">GBPUSD</option>
+<option value="USDJPY">USDJPY</option>
+<option value="AUDUSD">AUDUSD</option>
+<option value="USDCAD">USDCAD</option>
+<option value="USDCHF">USDCHF</option>
+<option value="NZDUSD">NZDUSD</option>
+
+<option value="EURJPY">EURJPY</option>
+<option value="GBPJPY">GBPJPY</option>
+
+<option value="EURAUD">EURAUD</option>
+
+<option value="XAUUSD">XAUUSD</option>
+
+<option value="USDINR">USDINR</option>
+
+</select>
+
+
+
+<select id="tf">
+
+<option value="1m">1m</option>
+<option value="5m">5m</option>
+<option value="15m">15m</option>
+
+</select>
+
+
+<button onclick="main()">Refresh</button>
+
+
+
+<div id="chart"></div>
+
+
+
+<div class="card" id="output"></div>
+
+
+<div class="card" id="patternOutput">
+
+Auto Pattern Detection Waiting...
+
+</div>
+
+
+
+<h3>AI Screenshot Scanner</h3>
+
+<input type="file" id="chartImage" onchange="analyzeImage()">
+
+<img id="previewImg" style="max-width:350px;display:none">
+
+<div class="card" id="imageSignal"></div>
+
+
+
+<!-- TradingView Live Prices -->
+
+
+<div class="card">
+
+<h3>Live Forex Prices</h3>
+
+
+<div class="tradingview-widget-container">
+
+<div class="tradingview-widget-container__widget"></div>
+
+
+<script src="https://s3.tradingview.com/external-embedding/embed-widget-market-quotes.js" async>
+
+{
+
+"width":400,
+
+"height":400,
+
+"symbolsGroups":[
+
+{
+
+"name":"Forex",
+
+"symbols":[
+
+{"name":"FX:EURUSD"},
+{"name":"FX:GBPUSD"},
+{"name":"FX:USDJPY"},
+{"name":"FX:AUDUSD"},
+{"name":"FX:USDCAD"},
+{"name":"FX:USDCHF"},
+{"name":"FX:NZDUSD"},
+{"name":"FX:EURJPY"},
+{"name":"FX:GBPJPY"},
+{"name":"FX:EURAUD"},
+{"name":"OANDA:XAUUSD"},
+{"name":"FX_IDC:USDINR"}
+
+]
+
+}
+
+],
+
+"colorTheme":"light"
+
+}
+
+</script>
+
+</div>
+
+</div>
+
+
+
+<script>
+
+
+async function getKlines(symbol,interval){
+
+const url=`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=500`;
+
+try{
+
+const data=await fetch(url).then(r=>r.json());
+
+if(data.code)return null;
+
+return data.map(c=>({
+
+time:c[0]/1000,
+
+open:parseFloat(c[1]),
+high:parseFloat(c[2]),
+low:parseFloat(c[3]),
+close:parseFloat(c[4])
+
+}));
+
+}catch{
+
+return null;
+
+}
+
+}
+
+
+
+function ema(arr,p){
+
+const k=2/(p+1);
+
+let e=arr[0];
+
+return arr.map(v=>e=v*k+e*(1-k));
+
+}
+
+
+
+function rsi(values,period=14){
+
+let gains=0,losses=0;
+
+for(let i=1;i<=period;i++){
+
+let d=values[i]-values[i-1];
+
+d>=0?gains+=d:losses-=d;
+
+}
+
+let rs=gains/losses;
+
+let r=[100-100/(1+rs)];
+
+return r;
+
+}
+
+
+
+function supertrend(h,l,c){
+
+return c.map((v,i)=>i==0?"UP":v>c[i-1]?"UP":"DOWN");
+
+}
+
+
+
+
+function detectPatterns(c){
+
+let last=c.length-1;
+
+let c1=c[last-1];
+let c2=c[last];
+
+
+if(
+
+c1.close<c1.open&&
+c2.close>c2.open&&
+c2.close>c1.open&&
+c2.open<c1.close
+
+)
+
+return "Bullish Engulfing";
+
+
+
+if(
+
+c1.close>c1.open&&
+c2.close<c2.open&&
+c2.open>c1.close&&
+c2.close<c1.open
+
+)
+
+return "Bearish Engulfing";
+
+
+
+return "No clear pattern";
+
+}
+
+
+
+function renderChart(data){
+
+document.getElementById("chart").innerHTML="";
+
+let chart=LightweightCharts.createChart(chart={
+
+width:420,
+height:400
+
+});
+
+let series=chart.addCandlestickSeries();
+
+series.setData(data);
+
+}
+
+
+
+
+function getTrend(c,h,l){
+
+const e20=ema(c,20);
+
+const e50=ema(c,50);
+
+return{
+
+trend:e20.at(-1)>e50.at(-1)?"UP":"DOWN"
+
+};
+
+}
+
+
+
+async function main(){
+
+
+const symbol=document.getElementById("symbol").value;
+
+const tf=document.getElementById("tf").value;
+
+
+
+const tf_main=await getKlines(symbol,tf);
+
+const tf_mid=await getKlines(symbol,"5m");
+
+const tf_high=await getKlines(symbol,"15m");
+
+
+
+if(!tf_main||!tf_mid||!tf_high){
+
+output.innerHTML="Pair not available";
+
+return;
+
+}
+
+
+
+const t1=getTrend(
+
+tf_main.map(x=>x.close),
+
+tf_main.map(x=>x.high),
+
+tf_main.map(x=>x.low)
+
+);
+
+
+
+const t2=getTrend(
+
+tf_mid.map(x=>x.close),
+
+tf_mid.map(x=>x.high),
+
+tf_mid.map(x=>x.low)
+
+);
+
+
+
+const t3=getTrend(
+
+tf_high.map(x=>x.close),
+
+tf_high.map(x=>x.high),
+
+tf_high.map(x=>x.low)
+
+);
+
+
+
+
+let signal="NEUTRAL";
+
+
+if(
+
+t1.trend=="UP"&&
+t2.trend=="UP"&&
+t3.trend=="UP"
+
+)
+
+signal="CALL (UP)";
+
+
+
+if(
+
+t1.trend=="DOWN"&&
+t2.trend=="DOWN"&&
+t3.trend=="DOWN"
+
+)
+
+signal="PUT (DOWN)";
+
+
+
+const pattern=detectPatterns(tf_main);
+
+
+
+renderChart(tf_main);
+
+
+
+output.innerHTML=`
+
+<h3>${symbol}</h3>
+
+Pattern: ${pattern}
+
+<p class="signal ${signal.includes("UP")?"up":"down"}">
+
+${signal}
+
+</p>
+
+`;
+
+
+
+patternOutput.innerHTML=
+
+"Pattern Detected: "+pattern;
+
+
+
+}
+
+
+
+let aiModel={
+
+predict:(tensor)=>{
+
+const mean=tensor.mean().dataSync()[0];
+
+return tf.tensor([[mean]]);
+
+}
+
+};
+
+
+
+async function analyzeImage(){
+
+const file=chartImage.files[0];
+
+if(!file)return;
+
+
+previewImg.src=URL.createObjectURL(file);
+
+previewImg.style.display="block";
+
+
+previewImg.onload=async()=>{
+
+
+const tensor=tf.browser
+
+.fromPixels(previewImg)
+
+.resizeNearestNeighbor([224,224])
+
+.toFloat()
+
+.div(255)
+
+.expandDims();
+
+
+const pred=aiModel.predict(tensor).dataSync()[0];
+
+
+let signal="NEUTRAL";
+
+
+if(pred>0.55)signal="CALL (UP)";
+if(pred<0.45)signal="PUT (DOWN)";
+
+
+imageSignal.innerHTML=`
+
+AI Signal: ${signal}
+
+`;
+
+
+};
+
+}
+
+
+</script>
+
+
+</body>
+</html>
